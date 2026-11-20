@@ -12,15 +12,40 @@ limiter of up to 8 dB to get there) and saved as mono AAC .m4a, 44.1 kHz, 80 kbp
 
 ## In the app
 
-Picked by ear (2026-11-19) and copied unchanged into `sounds/`, where the service worker keeps them for offline
-use. `js/feel.js` (`RECORDED`) plays them, one of a kind's files at random, never the same one twice running.
-The scenes' own picks (whoosh, cut, swell and the rest) are wired in separately with the animations.
+Picked by ear (2026-11-19) and copied into `sounds/`, where the service worker keeps them for offline use.
+
+The press, the crack and the shatter are copied unchanged; `js/feel.js` (`RECORDED`) plays them. Three ice
+cracks and three presses were picked at first; on 2026-11-20 the designer narrowed them to one each ("Use crack
+5. And tap 2"), and the others (cracks 3 and 4, taps 9 and 10) left `sounds/`.
 
 | In `sounds/` | Plays as | Source |
 |---|---|---|
-| `crack-3-ice.m4a`, `crack-4-ice-short.m4a`, `crack-5-ice-break.m4a` | the combo's crack (a shield taking a miss) | Freesound 177215, 624163, 719973 |
+| `crack-5-ice-break.m4a` | the combo's crack (a shield taking a miss) | Freesound 719973 |
 | `shatter-5-tile.m4a` | the combo's shatter (losing it) | Freesound 583310 |
-| `tap-2-click.m4a`, `tap-9-switch.m4a`, `tap-10-switch-soft.m4a` | every button press (with Effects on) | Kenney, UI Audio |
+| `tap-2-click.m4a` | every button press (with Effects on) | Kenney, UI Audio |
+
+The scenes' sounds are copied by `tools/scene-sounds.py`, which levels each so its loudest 50 ms sits at
+-24 dBFS, 15 dB under the narrators' voice peaks (the second study measured effects 13 to 17 dB under the voice).
+The whooshes are also softened (a gentle low-pass at 5.2 kHz and a high shelf 4 dB down above 2.5 kHz, and a
+slower, eased attack up to their loudest moment) and made in three lengths: as recorded, 1.5 times as long
+(`-long`) and twice as long (`-longer`), stretched with ffmpeg's `atempo`, which keeps the pitch. `js/sfx.js`
+(`KINDS`) plays them: one of a kind's recordings at random, never the same one twice running, and for a
+whoosh the length that fits the move. Mono AAC, 44.1 kHz, 96 kbps.
+
+| In `sounds/` | Plays as | Source |
+|---|---|---|
+| `whoosh-1-soft-rush`, `whoosh-6-deep-fade`, `whoosh-7-long-low`, `whoosh-8-light-slow` (each also `-long` and `-longer`) | whoosh: a push, a zoom, a camera move | Freesound 683096, 351256, 169867, 349698 |
+| `cut-1-low-puff`, `cut-2-tiny-swish` | cut | Freesound 432922, 59988 |
+| `swell-1-cinematic` | swell | Freesound 218524 |
+| `pop-1-round-drip`, `pop-3-cartoon-clean`, `pop-4-small-pop` | pop | Freesound 221091, 245645, 244655 |
+| `chime-1-two-notes`, `chime-7-glockenspiel` | chime | Freesound 243701, 456965 |
+| `wind-1-swelling-gust`, `wind-2-gust`, `wind-4-low-wind` | wind | Freesound 555246, 146932, 104078 |
+| `wind-2-gust`, `wind-5-howling` | wind-eerie (kept for creepier moments) | Freesound 146932, 113176 |
+| `fizz-4-fizz-crackle` | fizz | Freesound 683521 |
+| `rumble-1-rolling`, `rumble-2-steady`, `rumble-3-distant`, `rumble-4-rolling-far`, `rumble-5-soft-thunder`, `rumble-7-underwater`, `rumble-8-storm`, `rumble-9-clap-roll` | rumble | Freesound 119789, 486558, 581124, 119788, 234736, 151854, 795412, 475094 |
+
+(All `.m4a`.) The scenes' old made sounds (`whoosh.m4a`, `cut.m4a` and the rest, from `tools/make-sounds.py`)
+are gone from `sounds/`.
 
 ## Every candidate
 

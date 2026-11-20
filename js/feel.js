@@ -101,15 +101,16 @@ const SOUNDS = {
   done: [[0, 523.25, { level: 0.15, decay: 0.8 }], [0.1, 659.25, { level: 0.14, decay: 0.85 }], [0.2, 783.99, { level: 0.14, decay: 0.95 }], [0.32, 1046.5, { level: 0.12, decay: 1.3 }]],
   pop: [[0, 659.25, { level: 0.1, decay: 0.18 }]],
 };
-// The recorded sounds, by kind: the files in sounds/ (CC0 recordings from the library, picked 2026-11-19).
-// crack: a shield taking a miss, ice cracking (3, 4 and 5). shatter: losing the combo, a tile breaking (5).
-// tap: every button press (tap, select, on and off all play it): a click (2), a switch (9), a softer switch
-// (10). They're levelled in the file as the deck had them (the taps at -28 LUFS, the crack and the shatter
+// The recorded sounds, by kind: the files in sounds/ (CC0 recordings from the library, picked 2026-11-19,
+// narrowed 2026-11-20: "Use crack 5. And tap 2"). crack: a shield taking a miss, ice breaking (5). shatter:
+// losing the combo, a tile breaking (5). tap: every button press (tap, select, on and off all play it): a
+// click (2). A kind can hold several files, one played at random and never the same twice running (pickFile);
+// each holds one now. They're levelled in the file as the deck had them (the taps at -28 LUFS, the crack and the shatter
 // at -25), so they skip the low-pass and the half level the made notes go through.
 export const RECORDED = {
-  crack: ['crack-3-ice', 'crack-4-ice-short', 'crack-5-ice-break'],
+  crack: ['crack-5-ice-break'],
   shatter: ['shatter-5-tile'],
-  tap: ['tap-2-click', 'tap-9-switch', 'tap-10-switch-soft'],
+  tap: ['tap-2-click'],
 };
 // The names a press can ask for that play a recorded kind instead of their own.
 const PLAYS = { tap: 'tap', select: 'tap', on: 'tap', off: 'tap', crack: 'crack', shatter: 'shatter' };
@@ -118,16 +119,21 @@ export const SOUND_NAMES = [...Object.keys(SOUNDS), ...Object.keys(PLAYS)];
 const decoded = new Map();   // file -> AudioBuffer, or the promise of one
 const fileUrl = file => new URL(`../sounds/${file}.m4a`, import.meta.url).href;
 
-// One of a kind's files at random, never the one it played last (unless it has only one).
-const lastOf = {};
-export function pickFile(kind, random = Math.random) {
-  const files = RECORDED[kind];
-  if (!files) return null;
-  let k = Math.floor(random() * files.length);
-  if (files.length > 1 && k === lastOf[kind]) k = (k + 1 + Math.floor(random() * (files.length - 1))) % files.length;
-  lastOf[kind] = k;
-  return files[k];
+// One of a list at random, never the one it gave last for the same key (unless the list has only one). Each
+// picker keeps its own memory; the press sounds here and the scenes' sounds (js/sfx.js) each have one.
+export function picker() {
+  const last = {};
+  return (key, list, random = Math.random) => {
+    if (!list || !list.length) return null;
+    let k = Math.floor(random() * list.length);
+    if (list.length > 1 && k === last[key]) k = (k + 1 + Math.floor(random() * (list.length - 1))) % list.length;
+    last[key] = k;
+    return list[k];
+  };
 }
+const pickOne = picker();
+// One of a kind's files at random, never the one it played last.
+export const pickFile = (kind, random = Math.random) => pickOne(kind, RECORDED[kind], random);
 
 function decode(c, file) {
   if (!decoded.has(file)) {

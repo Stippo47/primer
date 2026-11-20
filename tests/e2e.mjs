@@ -1897,12 +1897,13 @@ try {
       // the crack, the shatter and the press are recordings picked from the sound library (one table, kind ->
       // files), each file decoding and sounding at the level the deck had it, unclipped
       const samples = await ev(`Promise.all(Object.entries(__primer.feel.RECORDED).flatMap(([n, files]) => files.map(f => __primer.feel.renderSound(n, 1.5, f).then(s => s ? { n, f, peak: s.reduce((a, v) => Math.max(a, Math.abs(v)), 0), heard: s.filter(v => Math.abs(v) > 0.01).length / 48000 } : { n, f }))))`);
-      ok(samples.length === 7 && samples.every(x => x.peak > 0.05 && x.peak < 0.98 && x.heard > 0.015 && x.heard < 1.4),
-        'the crack (3 ice cracks), the shatter (a tile) and the press (3 clicks) decode from their files and sound, unclipped', samples);
-      // a kind's file is picked at random, never the same one twice running
-      const picks = await ev(`Array.from({ length: 40 }, () => __primer.feel.pickFile('crack'))`);
-      ok(picks.every((f, i) => !i || f !== picks[i - 1]) && new Set(picks).size === 3,
-        'a crack plays one of its three files at random, never the one it played last', picks.join(' '));
+      ok(samples.length === 3 && samples.every(x => x.peak > 0.05 && x.peak < 0.98 && x.heard > 0.015 && x.heard < 1.4),
+        'the crack (ice breaking), the shatter (a tile) and the press (a click) decode from their files and sound, unclipped', samples);
+      // one file each now ("Use crack 5. And tap 2"); a kind with more would pick one at random, never the same
+      // twice running (the picker the scenes' sounds share, checked with them)
+      const picks = await ev(`[...Array.from({ length: 6 }, () => __primer.feel.pickFile('crack')), __primer.feel.pickFile('tap'), __primer.feel.pickFile('shatter')]`);
+      ok(picks.join() === 'crack-5-ice-break,crack-5-ice-break,crack-5-ice-break,crack-5-ice-break,crack-5-ice-break,crack-5-ice-break,tap-2-click,shatter-5-tile',
+        'a crack plays the ice breaking (5) every time, a press the click (2), losing the combo the tile', picks.join(' '));
       await f.tap('.review [data-go=review]');
       await live();
       let c0 = (await dbg()).chip;
@@ -2454,8 +2455,27 @@ try {
     const kitJson = JSON.parse(readFileSync(join(ROOT, 'parts', 'parts.json'), 'utf8'));
     const sfxNames = await ev(`import('/primer/js/sfx.js').then(m => m.SOUND_NAMES)`);
     ok(JSON.stringify(Object.keys(kitJson.scene.sounds)) === JSON.stringify(sfxNames), 'the sounds a scene can make are the same in the kit (parts.json) and the player (js/sfx.js)', sfxNames);
-    const lengths = await ev(`Promise.all(${JSON.stringify(sfxNames)}.map(n => new Promise(r => { const a = new Audio('/primer/sounds/' + n + '.m4a'); a.preload = 'auto'; a.onloadedmetadata = () => r(a.duration); a.onerror = () => r(-1); setTimeout(() => r(-2), 5000); })))`);
-    ok(lengths.every(d => d > 0.1 && d < 3.5), `every sound is a short file the browser plays (${lengths.map(d => d.toFixed(2)).join(', ')} s)`, lengths);
+    // every file a kind can play (each recording and each longer take) decodes, is short, sits well under the
+    // voice (its loudest sample far from full scale), and has its loudest moment where KINDS says, so a sound
+    // placed by its peak lands on its picture
+    const sfxFiles = await ev(`import('/primer/js/sfx.js').then(m => m.SOUND_FILES.map(file => { const K = Object.values(m.KINDS).flatMap(k => k.files.flatMap(f => [f, ...(f.long || [])])).find(f => f.file === file); return { file, peak: K.peak }; }))`);
+    const decoded = await ev(`Promise.all(${JSON.stringify(sfxFiles)}.map(x => fetch('/primer/sounds/' + x.file + '.m4a').then(r => r.arrayBuffer()).then(b => new Promise((ok, no) => new OfflineAudioContext(1, 48000, 48000).decodeAudioData(b, ok, no))).then(buf => {
+      const d = buf.getChannelData(0), n = Math.round(buf.sampleRate * 0.02); let top = 0, sum = 0, best = 0, at = 0;
+      for (let i = 0; i < d.length; i++) { top = Math.max(top, Math.abs(d[i])); sum += d[i] * d[i]; if (i >= n) sum -= d[i - n] * d[i - n]; if (i >= n - 1 && sum > best) { best = sum; at = (i - n / 2) / buf.sampleRate; } }
+      return { file: x.file, dur: +buf.duration.toFixed(3), top: +top.toFixed(3), peakAt: +at.toFixed(3), said: x.peak };
+    }, () => ({ file: x.file, dur: -1 }))))`);
+    const fine = x => x.dur > 0.05 && x.dur < 4 && x.top > 0.05 && x.top < 0.5;
+    ok(decoded.length === 33 && decoded.every(fine),
+      `every file a scene's sound can play decodes, short and well under full scale (${decoded.length} files: 12 whoosh takes, 2 cuts, a swell, 3 pops, 2 chimes, 4 winds, a fizz, 8 rumbles)`, decoded.filter(x => !fine(x)));
+    ok(decoded.every(x => Math.abs(x.peakAt - x.said) < 0.05), "and each one's loudest moment is where KINDS measured it (within 50 ms)", decoded.filter(x => Math.abs(x.peakAt - x.said) >= 0.05));
+    // a kind plays one of its recordings at random, never the one it played last
+    const recPicks = await ev(`import('/primer/js/sfx.js').then(m => Object.fromEntries(['whoosh', 'rumble', 'wind', 'wind-eerie', 'pop'].map(k => [k, Array.from({ length: 40 }, () => m.chooseRecording(k).file)])))`);
+    ok(Object.values(recPicks).every(a => a.every((f, i) => !i || f !== a[i - 1])) && new Set(recPicks.whoosh).size === 4 && new Set(recPicks.rumble).size === 8 && new Set(recPicks.wind).size === 3 && new Set(recPicks['wind-eerie']).size === 2,
+      'each kind plays one of its picked recordings at random (4 whooshes, 8 rumbles, 3 winds, 2 eerie winds), never the one it played last', Object.fromEntries(Object.entries(recPicks).map(([k, a]) => [k, a.slice(0, 8).join(' ')])));
+    // a whoosh fits its move: as recorded for a quick one, a longer take (stretched, same pitch) for a long one
+    const fits = await ev(`import('/primer/js/sfx.js').then(m => m.KINDS.whoosh.files.map(r => ({ rec: r.file, len: r.len, quick: m.takeFor('whoosh', r, 0.3).file, long: m.takeFor('whoosh', r, 2.6), cramped: m.takeFor('whoosh', r, 2.6, r.peak).file })))`);
+    ok(fits.every(x => x.quick === x.rec && x.long.file.startsWith(x.rec + '-long') && x.long.len > x.len * 1.4 && x.cramped === x.rec),
+      "a long move gets a long whoosh: each whoosh plays as recorded for a quick move, a longer take for a 2.6 s one, and as recorded when there isn't room for a longer one's rise", fits.map(x => `${x.rec}: ${x.long.file}`));
     // the stretch's ease and range
     const eases = await ev(`import('/primer/js/scene.js').then(m => { const s = m.stretch({}), r = m.stretch({ range: [0.2, 0.8], ease: 'linear' }); return [s(0), s(0.25), s(0.5), s(1), r(0), r(0.5), r(1)].map(x => +x.toFixed(4)); })`);
     ok(JSON.stringify(eases) === JSON.stringify([0, 0.1464, 0.5, 1, 0.2, 0.5, 0.8]), 'a stretch eases in and out unless told, and runs across its range', eases);
@@ -2626,23 +2646,30 @@ try {
       lines: [
         { id: 'one', text: 'Here is the warm sea, and a sign stands up in it.', do: [
           { at: 'warm', call: ['sea.rise', 1, 1], sound: 'swell' },
-          { at: 'sign', call: ['sea.sign', 'left', '27 °C'], sound: 'pop' }] },
+          { at: 'sign', call: ['sea.sign', 'left', '27 °C'], sound: 'pop' },
+          { at: 'stands', call: ['sea.sunAngle', 40, 2.6], sound: 'whoosh' }] },
         { id: 'two', text: 'Let us take a closer look at the water.', do: [
           { at: 'closer', call: ['shot.lens', 'close', 0.5, 0.75] },
           { at: 'water', call: ['shot.cut', 'close', 'through'] }] },
         { id: 'three', text: 'The fastest molecules break free. Then we go back out.', do: [
+          { at: 'The', sound: 'swell' },
           { at: 'break', call: ['close.escape', 1, 0.5] },
           { at: 'back', call: ['shot.cut', 'sea', 'out'] }] },
       ],
     };
     await ev(`(async()=>{const P=__primer;const file=P.data.sceneLesson(${JSON.stringify(closer)},'closer','scene-topic');const node={kind:'animation',id:'closer',title:'A closer look',file};
       const {playVideo}=await import('/primer/js/screens/video.js');window.__dv=await playVideo(P.app,{id:'scene-topic',title:'T',narrator:'bella',path:[node]},node,{record:()=>{},media:p=>p,voice:{on:()=>false},captions:{on:()=>true},onLeave:()=>{},onNext:()=>{}});return true})()`);
-    const plan0 = await ev(`(()=>{const p=__dv.scene.plans[0];return {acts:p.actions.map(a=>a.t0),sounds:p.sounds.map(s=>({name:s.name,t:s.t}))}})()`);
-    const swell = plan0.sounds.find(x => x.name === 'swell'), pop = plan0.sounds.find(x => x.name === 'pop');
-    ok(swell && Math.abs((plan0.acts[0] - swell.t) - 0.35) < 0.01 && pop && Math.abs((pop.t - plan0.acts[1]) - 0.445) < 0.01,
-      "sounds are placed by their pictures: a process's swell starts 350 ms before it, a sign's pop lands 40 ms before its board springs open (half a second after the call)", plan0);
+    await ev(`(()=>{const s=__dv.scene, play=s.sfx.play.bind(s.sfx); window.__sfxAt=[]; s.sfx.play=(...a)=>{__sfxAt.push({name:a[0],file:a[1],from:a[2],state:s.state,line:s.i}); return play(...a);}; return true})()`);
+    const plan0 = await ev(`(()=>{const p=__dv.scene.plans[0];return {acts:p.actions.map(a=>a.t0),sounds:p.sounds.map(s=>({name:s.name,file:s.file,peak:s.peak,t:s.t}))}})()`);
+    const swell = plan0.sounds.find(x => x.name === 'swell'), pop = plan0.sounds.find(x => x.name === 'pop'), long = plan0.sounds.find(x => x.name === 'whoosh');
+    ok(swell && Math.abs((plan0.acts[0] - swell.t) - 0.35) < 0.01 && pop && Math.abs((pop.t - plan0.acts[1]) - (0.5 - pop.peak - 0.04)) < 0.01,
+      "sounds are placed by their pictures: a process's swell starts 350 ms before it, a sign's pop (by its file's own loudest moment) lands 40 ms before its board springs open (half a second after the call)", plan0);
+    ok(long && /-long(er)?$/.test(long.file) && Math.abs(long.t + long.peak - (plan0.acts[2] + 1.3)) < 0.01,
+      "a 2.6 s move's whoosh is a longer take, peaking at the move's middle", long);
     const plan1 = await ev(`__dv.scene.plans[1].sounds.map(s=>({name:s.name,t:s.t}))`);
     ok(plan1.map(x => x.name).join() === 'pop,whoosh', 'a lens makes a soft pop as its circle opens, and zooming through it a whoosh', plan1);
+    const lead = await ev(`(()=>{const p=__dv.scene.plans[2],s=p.sounds[0];return {name:s.name,t0:p.actions[0].t0,t:s.t}})()`);
+    ok(lead.name === 'swell' && lead.t < 0 && Math.abs(lead.t - (lead.t0 - 0.35)) < 0.01, "a sound that leads a line's first word starts before the line, in the gap (a swell, 350 ms ahead)", lead);
     await waitFor(`__dv.scene.debug().shots.lens === 'close'`, 15000);
     await sleep(1200);
     const lensOpen = await ev(`(()=>{const e=document.querySelector('.video .spart[data-part=close]');return {clip:e.style.clipPath,off:e.hasAttribute('data-off'),ring:!!document.querySelector('.video .slensring')}})()`);
@@ -2653,6 +2680,8 @@ try {
     ok(through.clip === '' && through.sea, 'zooming through, the circle grows until the closer view fills the picture, and the wider one goes', through);
     await waitFor(`__dv.scene.debug().shots.layout.sea === 'full' && !__dv.scene.debug().shots.moving.length`, 15000);
     ok(JSON.stringify(await slots()) === '["sea:full","close:off"]', 'and back out, the wider view again', await slots());
+    const early = (await ev('__sfxAt')).find(x => x.name === 'swell' && x.line > 0);
+    ok(early && early.state === 'gap' && early.line === 1 && early.from < 0.03, "and it plays there, in the gap after line two, from its start", await ev('__sfxAt'));
     await ev(`__dv.scene.seekTo(__dv.scene.starts[1] + 1.5, false)`);
     await sleep(300);
     ok((await dv()).shots.lens === 'close' && !(await dv()).shots.moving.length, 'seeking into a lens rebuilds it open, nothing still moving', (await dv()).shots);

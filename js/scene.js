@@ -31,8 +31,8 @@
 import * as parts from './parts.js';
 import { Clip, clipFor, DEFAULT_NARRATOR } from './narration.js';
 import { ReadAlong, saidOf, splitWords, findWords, readingTimes } from './readalong.js';
-import { Shots, SHOT_SOUND, SHOT_BEAT } from './shots.js';
-import { Effects, soundStart } from './sfx.js';
+import { Shots, SHOT_SOUND, SHOT_BEAT, SHOT_MS } from './shots.js';
+import { Effects, KINDS, soundStart, chooseRecording, takeFor } from './sfx.js';
 import { EASES } from './ease.js';
 
 export { saidOf, splitWords, normWord, findWords, readingTimes, READING } from './readalong.js';
@@ -113,6 +113,8 @@ export class Scene {
     // shots, when any action takes one or the scene opens on one
     this.usesShots = (this.partNames.length > 1 && Array.isArray(scene.shot)) || this.lines.some(l => (l.do || []).some(a => Array.isArray(a.call) && String(a.call[0]).startsWith('shot.')));
     this.sfx = new Effects(opts.effects ? { on: opts.effects } : {});
+    this.recs = new Map();     // each sound's recording, by line and action (recordingFor)
+    this.early = new Set();    // the next line's sounds already started in the gap before it
   }
 
   // ---- building
@@ -233,24 +235,37 @@ export class Scene {
     this.run(action, p);
   }
 
-  // The sound an action makes: its own (`sound`, "none" for none), or the one its shot makes; and when, from
-  // its moment t0: the picture's keyframe (its call's beat) less the kind's lead (js/sfx.js, KINDS).
+  // The sound an action makes: its own (`sound`, "none" for none), or the one its shot makes; when its picture
+  // lands after the action's moment (its call's beat, if it says), and how long its move takes (a shot's
+  // transition, or the call's `seconds`), if known. plan() works out from these when it starts (js/sfx.js).
   soundOf(action) {
     let s = action.sound;
-    let beat = 0;
+    let beat = null, secs = null;
     if (Array.isArray(action.call)) {
       const head = String(action.call[0]);
       if (head.startsWith('shot.')) {
         const kind = head.slice(5), how = kind === 'cut' ? (action.call[2] || 'cut') : kind;
         if (s === undefined && this.usesShots) s = kind === 'cut' ? SHOT_SOUND[how] : SHOT_SOUND[kind];
         beat = SHOT_BEAT[how] || 0;
+        if (SHOT_MS[how]) secs = SHOT_MS[how] / 1000;
       } else {
-        const { part, name } = splitCall(action.call, this.partNames);
+        const { part, name, args } = splitCall(action.call, this.partNames);
         const d = part && this.descs ? this.descs[part] : null;
-        beat = (d && d.calls && d.calls[name] && Number(d.calls[name].beat)) || 0;
+        const spec = d && d.calls && d.calls[name];
+        if (spec && spec.beat !== undefined) beat = Number(spec.beat) || 0;
+        const k = spec && spec.args ? spec.args.findIndex(a => a.name === 'seconds') : -1;
+        if (k >= 0 && typeof args[k] === 'number') secs = args[k];
       }
     }
-    return s && s !== 'none' ? { name: s, beat } : null;
+    return s && s !== 'none' ? { name: s, beat, secs } : null;
+  }
+
+  // The recording an action's sound plays: chosen once (at random, never the kind's last), and kept, so the
+  // players primed in a tap are the ones that play.
+  recordingFor(j, n, name) {
+    const key = `${j}:${n}:${name}`;
+    if (!this.recs.has(key)) this.recs.set(key, chooseRecording(name));
+    return this.recs.get(key);
   }
 
   // Whatever is still moving in every part lands now: after the picture is built at a moment.
@@ -280,9 +295,18 @@ export class Scene {
       const t0 = timeOf(a.from ?? '$start', false);
       return { a, n, t0, t1: Math.max(t0 + 0.01, timeOf(a.to ?? '$end', true)), span: true, p: stretch(a) };
     });
-    // each sound on its own time: ahead of its picture as its kind wants, never before the line starts
-    const sounds = [];
-    for (const x of actions) { const so = this.soundOf(x.a); if (so) sounds.push({ n: x.n, name: so.name, t: Math.max(0, soundStart(so.name, x.t0 + so.beat)) }); }
+    // each sound on its own time: ahead of its picture as its kind wants. One that leads its picture by more
+    // than the line has said yet starts in the gap before the line (never earlier). A move's sound (a whoosh)
+    // plays the take that fits the move's length, keyed to its middle unless its call gives a beat.
+    const sounds = [], before = j > 0 ? this.gapLen(j - 1) : 0;
+    for (const x of actions) {
+      const so = this.soundOf(x.a);
+      if (!so) continue;
+      const K = KINDS[so.name], secs = so.secs ?? (x.span ? x.t1 - x.t0 : 0);
+      const key = x.t0 + (so.beat ?? (K && K.fit && secs ? secs / 2 : 0));
+      const take = takeFor(so.name, this.recordingFor(j, x.n, so.name), secs, key + before);
+      sounds.push({ n: x.n, name: so.name, file: take ? take.file : null, peak: take ? take.peak : 0, secs, t: Math.max(-before, take ? soundStart(take, key) : key) });
+    }
     return { j, dur, ws, voiced: !!words, actions, sounds };
   }
 
@@ -304,7 +328,9 @@ export class Scene {
   place(j, t) {
     this.i = j;
     const p = this.plans[j];
-    this.cur = { ...p, actions: p.actions.map(x => ({ ...x, done: false, began: false })), sounds: p.sounds.map(x => ({ ...x, done: t > 0 && x.t <= t })) };
+    const early = this.early;
+    this.early = new Set();
+    this.cur = { ...p, actions: p.actions.map(x => ({ ...x, done: false, began: false })), sounds: p.sounds.map(x => ({ ...x, done: (t > 0 && x.t <= t) || early.has(`${j}:${x.n}`) })) };
     for (const x of this.cur.actions) {
       if (t <= 0 || x.t0 > t) continue;   // at a line's very start, nothing has happened yet
       x.began = true;
@@ -352,7 +378,8 @@ export class Scene {
   // lights the caption's words said so far.
   advance(t) {
     const id = this.lines[this.cur.j].id;
-    for (const x of this.cur.sounds || []) { if (!x.done && t >= x.t) { x.done = true; this.sfx.play(x.name); } }
+    // a sound due before now (its line started after its moment: the first line, or a seek) starts that far in
+    for (const x of this.cur.sounds || []) { if (!x.done && t >= x.t) { x.done = true; this.sfx.play(x.name, x.file, t - x.t); } }
     for (const x of this.cur.actions) {
       if (x.done || t < x.t0) continue;
       const first = !x.began;
@@ -467,11 +494,24 @@ export class Scene {
         if (!this.clip && t >= this.cur.dur) this.lineSaid();
       } else if (this.state === 'gap') {
         this.paintBar(this.where(now));
+        this.soundsEarly(now);
         if (now >= this.gapUntil) this.skip(true);
       }
       if (this.state === 'playing' || this.state === 'gap') this.raf = requestAnimationFrame(step);
     };
     this.raf = requestAnimationFrame(step);
+  }
+
+  // In the gap before a line, the sounds of it that start before it does (a whoosh rising into a cut on its
+  // first word), each at its moment.
+  soundsEarly(now) {
+    const next = this.plans[this.i + 1];
+    if (!next) return;
+    const left = Math.max(0, (this.gapUntil - now) / 1000);
+    for (const x of next.sounds) {
+      const key = `${next.j}:${x.n}`;
+      if (x.t < 0 && left <= -x.t && !this.early.has(key)) { this.early.add(key); this.sfx.play(x.name, x.file, -x.t - left); }
+    }
   }
 
   // The line has been said: everything on it lands, its caption stays lit, and a short gap follows.
@@ -505,6 +545,7 @@ export class Scene {
   soundsFrom(j) {
     const out = [];
     for (let k = j; k < this.lines.length; k++) {
+      if (this.plans && this.plans[k]) { out.push(...this.plans[k].sounds.filter(x => x.file)); continue; }
       for (const a of this.lines[k].do || []) {
         const so = this.soundOf(a);
         if (so) out.push(so.name);
@@ -531,6 +572,7 @@ export class Scene {
     this.gapLeft = this.state === 'gap' ? Math.max(0, (this.gapUntil - now) / 1000) : 0;
     if (this.clip) this.clip.pause();
     this.sfx.stop();
+    this.early.clear();   // silenced: the next line's early sounds play again when the gap carries on
     this.set('paused');
   }
 

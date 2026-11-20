@@ -1,4 +1,4 @@
-"""Makes the scenes' sound effects (sounds/*.m4a) from nothing but noise and sine waves.
+"""Made the scenes' sound effects from nothing but noise and sine waves (now replaced by recordings).
 
     python tools/make-sounds.py [--out sounds] [--ffmpeg ffmpeg] [--wav]
 
@@ -11,9 +11,10 @@ parts/parts.json ("scene", "sounds") and js/sfx.js.
 Each is written as a WAV, then encoded with ffmpeg to AAC in an .m4a (mono, 44.1 kHz, 96 kbps), the format
 the voice clips use. --wav keeps the WAVs beside them.
 
-The combo's crack and shatter were made here too, until recordings from the sound library replaced them
-(2026-11-19, js/feel.js RECORDED); --candidates DIR still writes the made ones to DIR, to be heard side by
-side, and --only names the few to make.
+The scenes' sounds and the combo's crack and shatter were all made here, until recordings from the sound
+library replaced them (2026-11-19: js/feel.js RECORDED for the crack and shatter, js/sfx.js KINDS for the
+scenes, copied by tools/scene-sounds.py). So it writes nothing into sounds/ now; --candidates DIR still writes
+the made ones to DIR, to be heard beside the recordings, and --only names the few to make.
 """
 import argparse
 import math
@@ -408,12 +409,12 @@ def main():
     if not shutil.which(a.ffmpeg) and not pathlib.Path(a.ffmpeg).exists():
         sys.exit('make-sounds needs ffmpeg on PATH, or --ffmpeg.')
     only = set(filter(None, a.only.split(',')))
-    jobs = [(out, name, make, False) for name, make in SOUNDS.items()] + [(out, name, make, True) for name, make in COMBO.items()]
+    jobs = [(out, name, make, True) for name, make in COMBO.items()]   # (nothing: every sound the app plays is a recording now)
     jobs = [j for j in jobs if not only or j[1] in only]
     if a.candidates:
         cand = pathlib.Path(a.candidates)
         cand.mkdir(parents=True, exist_ok=True)
-        jobs += [(cand, name, make, True) for name, make in {**CRACKS, **SHATTERS}.items()]
+        jobs += [(cand, name, make, False) for name, make in SOUNDS.items()] + [(cand, name, make, True) for name, make in {**CRACKS, **SHATTERS}.items()]
     for where, name, make, level in jobs:
         wav = where / f'{name}.wav'
         if level:

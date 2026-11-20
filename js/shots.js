@@ -37,6 +37,8 @@ export const CUTS = ['cut', 'fade', 'push', 'back', 'zoom', 'through', 'out'];
 export const CORNERS = ['top-right', 'top-left', 'bottom-right', 'bottom-left'];
 export const SHOT_SOUND = { cut: 'cut', fade: null, push: 'whoosh', back: 'whoosh', zoom: 'whoosh', through: 'whoosh', out: 'whoosh', split: 'whoosh', inset: 'pop', lens: 'pop', title: null };
 const MS = { cut: 900, fade: 650, push: 850, back: 850, zoom: 850, through: 900, out: 900, move: 850, inset: 550, title: 600, lens: 1000, shut: 450 };
+// How long each takes, for its sound (a whoosh as long as the move): a split's parts glide as a move does.
+export const SHOT_MS = { ...MS, split: MS.move };
 // When a shot's picture lands, for its sound (js/sfx.js): a transition's fastest moment is its middle; a
 // lens's circle arrives once the dot and the leader are done.
 export const SHOT_BEAT = { cut: 0, fade: 0, push: 0.425, back: 0.425, zoom: 0.425, through: 0.45, out: 0.45, split: 0.425, inset: 0.3, lens: 0.97, title: 0 };
